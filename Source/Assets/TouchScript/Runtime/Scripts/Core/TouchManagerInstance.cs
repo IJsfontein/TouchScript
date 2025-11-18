@@ -310,7 +310,6 @@ namespace TouchScript.Core
             {
                 if (inputs[i] is MultiWindowStandardInput {WindowsGesturesManagement: true})
                 {
-                    
                     // se viene aggiunta una window le risettiamo tutte
                     inputs[i].UpdateWindowsInput(DisplayDevices.Instance.WindowHandles);
                 }
