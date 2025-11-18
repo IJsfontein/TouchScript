@@ -174,11 +174,6 @@ namespace TouchScript.Behaviors
         [SerializeField]
         private float inertiaFactor = 4f;
 
-        /// <summary>
-        /// Indicates if the Transformer is in its Inertia state; it requires smoothing enabled
-        /// </summary>
-        private bool isInInertiaState;
-
         private TransformerState state;
 
         private TransformGestureBase gesture;
@@ -192,6 +187,7 @@ namespace TouchScript.Behaviors
         private Vector3 lastPosition, lastScale;
         private Quaternion lastRotation;
 
+        public Func<TransformGestureBase> OverrideGesture;
         public bool EnableOverrideTargetPosition;
         public Func<Vector3, Vector3> OverrideTargetPosition;
         public bool EnableOverrideTargetRotation;
@@ -199,17 +195,21 @@ namespace TouchScript.Behaviors
         public bool EnableOverrideTargetScale;
         public Func<Vector3, Vector3> OverrideTargetScale;
         /// <summary>
+        /// Event that is invoked while the Transformer is lerping towards the targetPosition, it requires smoothing enabled
+        /// </summary>
+        public EventHandler OnSmoothingUpdate;
+        /// <summary>
         /// Event fired at the end of the smoothing to manage repositions
         /// </summary>
         public UnityAction OnSmoothingEnded;
         /// <summary>
+        /// Indicates if the Transformer is in its Inertia state; it requires smoothing enabled
+        /// </summary>
+        public bool IsInInertiaState { get; private set; } = false;
+        /// <summary>
         /// Transformer state
         /// </summary>
         public TransformerState State { get => state; }
-        /// <summary>
-        /// Event that is invoked while the Transformer is in its Inertia state
-        /// </summary>
-        public EventHandler OnInertiaUpdate;
 
         private void Awake()
         {
@@ -218,7 +218,7 @@ namespace TouchScript.Behaviors
 
         private void OnEnable()
         {
-            gesture = GetComponent<TransformGestureBase>();
+            gesture = OverrideGesture != null ? OverrideGesture.Invoke() : GetComponent<TransformGestureBase>();
             gesture.StateChanged += stateChangedHandler;
             TouchManager.Instance.FrameFinished += frameFinishedHandler;
 
@@ -239,7 +239,7 @@ namespace TouchScript.Behaviors
             var prevState = state;
             setState(TransformerState.Idle);
 
-            isInInertiaState = false;
+            IsInInertiaState = false;
 
             if (enableSmoothing && prevState == TransformerState.Automatic)
             {
@@ -374,6 +374,25 @@ namespace TouchScript.Behaviors
                     }
                 }
                 */
+
+                // se abbiamo rilasciato ogni pointer sulla Gesture associata a questo Transformer
+                // vuol dire che siamo nello stato di smoothing/inerzia
+                // solo in questo caso andiamo a fare l'override di posizione/rotazione/scala in update
+                if (gesture.NumPointers == 0)
+                {
+                    if (EnableOverrideTargetPosition && OverrideTargetPosition != null)
+                    {
+                        targetPosition = OverrideTargetPosition.Invoke(targetPosition);
+                    }
+                    if (EnableOverrideTargetRotation && OverrideTargetRotation != null)
+                    {
+                        targetRotation = OverrideTargetRotation.Invoke(targetRotation);
+                    }
+                    if (EnableOverrideTargetScale && OverrideTargetScale != null)
+                    {
+                        targetScale = OverrideTargetScale.Invoke(targetScale);
+                    }
+                }
                 transform.position = Vector3.Lerp(pos, targetPosition, fraction);
 
                 // Something might have adjusted our position (most likely Unity UI).
@@ -385,10 +404,7 @@ namespace TouchScript.Behaviors
                 }
             }
 
-            if (enableInertia && isInInertiaState)
-            {
-                OnInertiaUpdate?.Invoke(this, null);
-            }
+            OnSmoothingUpdate?.Invoke(this, null);  // siamo sicuri che "enableSmoothing" sia True
 
             if (state == TransformerState.Automatic && !changed)
             {
@@ -458,7 +474,7 @@ namespace TouchScript.Behaviors
                         velocity = TransformDirection(velocity);
                         var newPos = velocity + targetPosition;
                         targetPosition = newPos;
-                        isInInertiaState = true;
+                        IsInInertiaState = true;
                     }
                     stateAutomatic();
                     break;
@@ -503,14 +519,39 @@ namespace TouchScript.Behaviors
         /// </summary>
         public void ResetState()
         {
-            targetPosition = lastPosition = cachedTransform.position;
-            targetScale = lastScale = cachedTransform.localScale;
-            targetRotation = lastRotation = cachedTransform.rotation;
+            if (cachedTransform != null)
+            {
+                targetPosition = lastPosition = cachedTransform.position;
+                targetScale = lastScale = cachedTransform.localScale;
+                targetRotation = lastRotation = cachedTransform.rotation;
+            }
         }
 
         /// <summary>
         /// Forces idle state
         /// </summary>
         public void SetIdleState() => stateIdle();
+
+        public void SetTransformGesture(TransformGestureBase gesture)
+        {
+            if (gesture != null && this.gesture != gesture)
+            {
+                // old
+                if (this.gesture != null)
+                {
+                    this.gesture.StateChanged -= stateChangedHandler;
+                }
+
+                Debug.Log($"[{GetInstanceID()}] SetTransformGesture, from {this.gesture?.GetInstanceID()} to {gesture.GetInstanceID()}");
+
+                // new
+                this.gesture = gesture;
+                this.gesture.StateChanged += stateChangedHandler;
+
+                stateIdle();
+
+                ResetState();
+            }
+        }
     }
 }
